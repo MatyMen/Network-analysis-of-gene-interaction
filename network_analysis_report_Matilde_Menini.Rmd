@@ -1,0 +1,514 @@
+---
+title: "Network analysis of E.coli gene regulatory network"
+author: 'Luis Alberto Espinoza Garcia, Andrea Proto, Matilde Menini'
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: flatly
+    highlight: tango
+    df_print: paged
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo= TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 6
+)
+library(igraph)
+```
+
+---
+
+# 1 Network definition
+
+## 1.1 Define the network
+
+```{r libraries, message=FALSE, warning=FALSE}
+#install.packages("igraph")
+#install.packages("stringr")
+#install.packages("dplyr")
+library(stringr)
+library(dplyr)
+library(igraph)
+```
+
+```{r dataframe}
+gene_data <- read.table("network_tf_gene.txt")
+dat <- data.frame(gene_data)
+names(dat) <- c("tf","gene","effect","evidence")
+tf_gene <- dat %>% select("tf","gene","effect", "evidence") #non sapevamo se includere o meno evidence (la mettiamo come attributo dell'edge)
+
+#We converted the tf and gene cols to lowercase
+tf_gene$tf<- tolower(as.character(tf_gene$tf))
+tf_gene$gene <- tolower(as.character(tf_gene$gene))
+
+#graph 
+g <- graph_from_data_frame(d = tf_gene, directed = TRUE) #directed network  
+```
+
+
+> **What do nodes represent?**  
+> Each node is a target gene or a transcription factor gene in the E.coli genome.
+>
+> **What do edges represent?**  
+> A directed edge from two genes represents a regulatory interaction where the TF gene product binds and controls the transcription of the target gene. Edge colour encodes the type of regulation where green represents activation, red repression and yellow means that both act & rep can occur (dual).
+>
+> **Is the network directed / undirected?**
+> It's a directed and non simple network since the effect has a direction and self loops are present.
+
+```{r network type}
+is_directed(g) #regulation occurs and, in this case, is one-sided
+is_weighted(g) #no weight associated to regulation
+is_simple(g) #autoregulation occurs 
+```
+
+---
+
+## 1.2 Properties
+
+```{r basic properties}
+vcount(g) #order
+ecount(g) #size
+```
+
+> **Meaning of nodes and edges in context:**  
+> Gene nodes include both TFs genes and their target genes, the edges are experimentally validated regulatory interactions.
+>
+> **Limitations of the data:**  
+> The dataset covers only a selected subset of well characterised TFs, interactions lacking experimental evidence are absent and the network is underrepresents the true regulatory complexity of E. coli.
+>
+> **Implications of directionality:**  
+> Directed edges allow to distinguish gene TFs from targets genes, an undirected network would hide the regulatory direction of the interaction.
+>
+> **Implications of the (+-) effect:**  
+> Few TFs can both activate and repress the same gene depending on conditions or cofactors; these are encoded as a third edge (yellow) colour.
+
+---
+
+# 2 Network 
+
+## 2.1 Edge list
+
+```{r edge list}
+head(igraph::as_data_frame(g, what = "edges"), 10) #non cambiate perche' senno' usa funzione as_data_frame della libreria tibble
+```
+
+> The first two columns contain gene names. The first column contains TF genes and the second contains their respective target gene which they regulate meaning that these relationships are directed. The edge has an effect attribute column which can be positive, negative or dual (both). 
+
+---
+
+## 2.2 Adjacency matrix & sparsity
+
+```{r adjacency matrix}
+A <- as_adjacency_matrix(g, sparse = FALSE)
+
+#(p * (p-1)) -> 80,940 total connections possible but only 375!
+sparsity <- 1 - edge_density(g) #sparsity is teh proportion of absent edges
+round(edge_density(g),4)
+round(sparsity,4)
+```
+
+> **Sparsity:**  
+> The network is highly sparse (99.5% sparse) since the majority of all possible edges are absent. This result is great since it corresponds to the typical characteristics of biological regulatory networks where each TF gene product targets a set of specific genes. Biologically the high sparsity indicated that many gene regulatory TFs have a defined regulon rather than being global regulators and most nodes are targets with no outgoing edges .
+>
+> **Advantages of different representations:**  
+> Our edge list is compact and efficient for sparse networks (it's a good choice computationally) and allows us to represent well edge directionality. The adjacency matrix has a ton of zeros (very memory intensive for large networks) so we use the edge list. 
+
+## 2.3 Plotting our network
+```{r improving the plot}
+#we use edge list to build directed network 
+g <- graph_from_data_frame(d = tf_gene, directed = TRUE) #directed network
+
+#we assigned colors to different edge lvls:
+ #green for activation (+)
+ #red for repression (-)
+ #yellow for both (+-)
+E(g)$color <- ifelse(E(g)$effect == "+",  "#2ecc71", ifelse(E(g)$effect == "-",  "#e74c3c", "#fff017"))
+l <- layout_with_fr(g)
+
+#we assigned colors to different nodes:
+ #blue for TF node (has outgoing edges)
+ #brown for target gene node
+V(g)$color <- ifelse(degree(g, mode = "out") > 0, "blue", "brown")
+V(g)$size <- 4*sqrt(degree(g))*0.5 
+
+plot(g, layout=l,vertex.label=NA,edge.arrow.size = 0.1,edge.arrow.length=0.1)
+```
+
+> **Visual exploration:**  
+> We built a directed network, assigned different colours as attributes to edges 
+and nodes. We also set the attribute size to the nodes to show their importance in terms of their degree. We decided to use different colors to represent edge attribute effect. Assigning the attribute colour to nodes allows us to distinguish which nodes are TF genes (greater than zero out degree) and which are target genes (otherwise) and their node size allows us to better understand the importance of each node in terms of regulators. 
+ 
+---
+
+# 3 Visual exploration
+
+## 3.1 Layout comparison
+
+### Fruchterman reingold
+
+```{r fr}
+l_fr <- layout_with_fr(g)
+plot(g,layout = l_fr,vertex.label = NA,
+     edge.arrow.size= 0.1,
+     edge.arrow.width = 0.8, main = "FR")
+legend("bottomleft",legend = c("TF","Target gene","Activation","Repression","Dual"),
+       col = c("blue", "brown", "#2ecc71", "#e74c3c", "#fff017"),
+       pch = c(19, 19, NA, NA, NA),
+       lty = c(NA, NA, 1, 1, 1),lwd = 2, bty = "n", cex = 0.8)
+```
+
+> *The network is easily readable and very informative. The algorythm has separated the network into distinct star shaped sub clusters, each centered on a large blue TF node surrounded by small brown target genes. We can clarly see the TF regulons. There is a larger TF, which is bigger than others and connects to several neighbouring TF clusters making it a dominant hub. Self loops are visible on several TF genes as circular arcs. Yellow edges are rare. There are two isolated small regulon clusters.*
+
+---
+
+### Kamada kawai
+
+```{r kk}
+l_kk <- layout_with_kk(g)
+plot(g,layout = l_kk,
+     vertex.label = NA,
+     edge.arrow.size = 0.1,
+     edge.arrow.width = 0.8, main = "KK")
+```
+
+> *The densely connected nodes are centered in the core of the network forming a tight aggregation, while smaller regulons are on the outskirts. The result is less cleaner than FR because in multiple TFs genes overlap in the centre making it quite crowded and harder to read. However the smaller disconnected regulons are more visible here and well separated from the main body. *
+
+---
+
+### Tree
+
+```{r tree}
+l_tree <- layout_as_tree(g)
+plot(g,layout = l_tree,
+     vertex.label = NA,
+     edge.arrow.size = 0.08,
+     edge.arrow.width = 0.8, main = "Tree")
+```
+
+> *The hierarchical tree is probably the most biologically meaningful of all. The TF genes are arranged at the top with their target genes fanning downward. The largest TFs (big blue nodes) produce the widest fans which allows you to easily see which TF gene has the most target genes. The horizontal middle band shows that some TF genes are both regulators and targets of other TF genes. The bottom band is densely packed with target genes. This layout most clearly shows the top-down information of the regulatory network.*
+
+---
+
+### Distributed recursive layout
+
+```{r drl}
+l_drl<- layout_with_drl(g)
+plot(g,layout = l_drl, vertex.label = NA,
+     edge.arrow.size= 0.08,
+     edge.arrow.width = 0.8, main = "DRL")
+```
+
+> *The drl layout has collapsed most of the gene nodes into a dense core in the centre, making the majority of the network unreadable. The only good thing is that the TF genes to TF genes connections are highlited, forming a structure of the most connected regulators. The peripheral isolated TF genes with self soop are spread around the edges. While this structure gives a clean view of the TF to Tf regulatory backbone it looses all information about the TF gene to target genes relationship and is therefore the less useful layout for this network.*
+
+> **Which layout reveals structure best?**  
+> *FR layout is the best since it highlights the hub and spoke structure.*
+>
+> **Which patterns are robust across layouts?**  
+> *The presence of a few large blue TF gene nodes surrounded by many small brown target gene nodes is consistent across all layouts.*
+>
+> **Which might be layout artefacts?**  
+> *The core clustering in KK may partly reflect the algorithm's logic of core aggregation rather than true biological modules.*
+
+---
+
+# 4 Degree distribution
+
+## 4.1 Degree summaries
+
+```{r degree}
+deg <- degree(g)
+summary(deg)
+max_node <- V(g)$name[which.max(deg)]
+max_node #crp
+```
+
+> *The median is 1, meaning more than half the nodes in the network have just a single connection. The mean is 2,639 due to a few high degree nodes. The maximum is 65, that is the crp TF gene.*
+
+---
+
+## 4.2 Distribution plots
+
+```{r degree hist}
+hist(deg, col = "lightblue",
+     xlab = "Node degree",
+     ylab = "Freq.", main = "Degree distr.")
+```
+
+> *The degree distribution histogram is heavily right skewed since the majority of nodes pile in the degree range 1 to 5 while the x axis stretches all the way to 65. This is the signature of a scale free network: a steep descent after degree 1.*
+
+```{r degree sort}
+plot(sort(deg),xlab = "Rank",
+     ylab = "Degree",
+     pch  = 19, cex = 0.5, col = "steelblue", main = "Sorted degree")
+```
+
+> *The flat region on the left followed by a sharp increase at the right end confirms the hub structure. The upward curve is very abrupt meaning there is clear separation between the low degree target genes and the few high degree TF genes.*
+
+```{r degree loglog}
+g_dd <- degree_distribution(g)
+d <- 1:max(deg) - 1
+ind <- (g_dd != 0)
+plot(d[ind], g_dd[ind],log= "xy",col= "blue",xlab = "Log degree",
+     ylab = "Log",cmain = "Loglog degree distr.", pch= 19, cex = 0.7)
+```
+
+> *The points follow a linear trend on the log axis which follows a power law degree distribution. The fit isn't perfect since there is scatter at high degrees because there are very few nodes there, but the trend is clear enough to support a scale free network structure.*
+
+```{r average degree of neighbours}
+a.nn.deg.g <- igraph::knn(g,V(g))$knn
+plot(degree(g), a.nn.deg.g, log="xy", col="goldenrod", xlab=c("Log vertex degree"),
+     ylab=c("Log average neighbor degree"))
+
+main_hubs <- V(g)$name[degree(g) > 20] #non usare which
+main_hubs
+```
+
+> *The x axis represents the log degree of each node while the y is the log average degree of its neighbours. The downward trend from left to right shows that low degree nodes have neighbours with very high average degree while high degree nodes have neighbours with low average degree. Nodes with few connections attach to well connected hubs, while the hubs connect to peripheral low degree targets. Biologically this makes a lot of sense since a target gene with degree 1 is regulated by one TF gene, and that TF can be a major regulator like crp so its single neighbour has a very high degree. Crp itself points almost exclusively to single target genes so its average neighbour degree is low.*
+
+> **Heterogeneity:**  
+> *The degree distribution is definitely not uniform and has an enormous spread. Most nodes have a single connection, while few TF genes accumulate a ton of out degree edges. This is very much a heterogeneous network since most nodes do not possess the mean degree value.*
+>
+> **Hubs:**  
+> *Hubs are very much present, the most important one being crp TF gene hub, followed by fis, fnr, fur and flhdc: each of these control a large regulon.*
+>
+> **Heavy tail:**  
+> *The loglog plot confirms a heavy tailed distribution. The points follow a roughly decreasing trend from top left to bottom right. This is the power law behaviour, however the fit is not a clean straight line due to noise and the fact that few data points have high degree. However the shape is consistent with a scale free network.*
+
+---
+
+# 5 Centrality
+
+## 5.1 Centrality plots
+
+```{r centrality hist, fig.cap= "Distributions of centrality"}
+par(mfrow = c(2, 2))
+hist(degree(g),col = "lightblue", main = "Degree cent.",
+     xlab = "Degree", ylab = "Freq.")
+hist(closeness(g),col = "lightgreen", main = "Closeness",
+     xlab = "Closeness", ylab = "Freq.")
+hist(betweenness(g),
+     col = "lightyellow", main = "Betweenness",
+     xlab = "Betweenness", ylab = "Freq.")
+hist(eigen_centrality(g)$vector,col = "salmon", main = "Eigenvector cent.",
+     xlab = "Eigenvector cent.", ylab = "Freq.")
+par(mfrow = c(1, 1))
+```
+
+> *Visualizing the degree histogram, we see that most nodes have a low degree, with a flat heavy tail of transcription factors. This is due to the scale free network, in which target genes do not have out degrees and most only have an in degree of 1. If a huge hub were deleted, the network could collapse. The closeness histogram is unable to represent all nodes as it returns NA values for nodes with 0 out degrees. The maximum value reaches only 0.33, meaning nodes are highly distant from one another, because directed paths between transcription factors and genes still yield low values. Betwenness and eigenvector histograms are similar to degree. We can visualize a few brokers without which the whole network would collapse, but in general, the vast majority of nodes are clustered around 0.*
+
+---
+
+## 5.2 Ranking 
+
+```{r ranking}
+#top 10 by degree cent.
+print(head(sort(degree(g),decreasing = TRUE),10))
+#top 10 by closeness
+print(head(sort(closeness(g),decreasing = TRUE), 10))
+#top 10 by betweenness
+print(head(sort(betweenness(g),decreasing = TRUE),10))
+#top 10 by eigenvector cent.
+print(head(sort(eigen_centrality(g)$vector,decreasing = TRUE),10))
+```
+
+## 5.3 Centrality
+
+```{r sna targets}
+library(network)
+library(sna)
+
+A_sparse <- as_adjacency_matrix(g, sparse = FALSE)
+g_n <- network::as.network.matrix(A_sparse)
+colori_nodi <- ifelse(V(g)$name == "crp", "cyan", ifelse(V(g)$name == "fis","red","yellow"))
+
+par(mfrow = c(2, 2))
+
+sna::gplot.target(g_n, degree(g_n),
+  main= "Degree cent.",
+  circ.lab = FALSE, circ.col = "skyblue",
+  usearrows = FALSE,edge.col  = "darkgray",
+  vertex.col = colori_nodi)
+
+sna::gplot.target(g_n, closeness(g_n),
+  main  = "Closeness cent.",
+  circ.lab  = FALSE, circ.col = "skyblue",
+  usearrows = FALSE,edge.col  = "darkgray",
+  vertex.col = colori_nodi)
+
+sna::gplot.target(g_n, betweenness(g_n),
+  main= "Betweenness centr.",
+  circ.lab  = FALSE, circ.col = "skyblue",
+  usearrows = FALSE,edge.col  = "darkgray",
+  vertex.col = colori_nodi)
+
+sna::gplot.target(g_n, evcent(g_n),
+  main= "Eigenvector cent.",
+  circ.lab  = FALSE, circ.col = "skyblue",
+  usearrows = FALSE,edge.col  = "darkgray",
+  vertex.col = colori_nodi)
+
+par(mfrow = c(1, 1))
+
+detach("package:sna",unload = TRUE) #non modificare da errore
+detach("package:network",unload = TRUE) 
+```
+
+> *We spot that for betweenness, degree, and eigenvector, they have as top nodes crp and fis. These are the most important as they act as hubs, bridges, and influential propagators; without them, the network would collapse. There is a higher correlation for degree and betweenness. Meanwhile, we spot that the third node with higher betweenness is rpos, which is not present in the top 10 on degree and eigenvector. It can be a possible bridge. This important nodes  have a low closeness because the network is highly fragmented and strictly top down. In the degree centrality target diagram, crp (represented in blue) acts as the primary master hub, while Fis (represented in red), alongside a few other regulators, serves as a secondary, smaller hub. In the closeness centrality diagram, we observe that both nodes are pushed to the periphery. This occurs because the gene regulatory network is strictly directed and hierarchical. Even though these hubs possess a high degree, the vast majority of their targets are terminal genes with an out degree of 0. Consequently, information flows unidirectionally, meaning no single node is globally "close" to all other nodes in a directed sense. In the betweenness centrality diagram, both hubs share the center of the target, confirming that they act as the primary bridges managing the information flow of the network. In eigenvector centrality Fis appears more central in the visual target diagram due to package plotting mechanics, even though crp holds the higher normalized mathematical score (1.0) in the summary text data. Overall, crp is highly consistent across these different measures. Meanwhile, Fis shows a distinct metric divergence: it has a significantly lower raw degree than crp, yet it shares a similar betweenness.*
+
+---
+
+# 6. Clustering & cliques
+
+## 6.1 Global and local clustering
+
+```{r transitivity}
+transitivity(g) #Global transitivity (anche detto clustering coeff)
+
+local_cc <- transitivity(g, type = "local")
+summary(local_cc)
+transitivity(g, type ="local",vids = c("crp", "fis"))
+rec_default <- reciprocity(g, mode = "default") 
+round(rec_default, 4) #Reciprocity = mutual edges/tot edges
+```
+
+> *The global transitivity (clustering coefficient) of our network is low (4.36%), indicating a very weak tendency for the network's vertices to cluster together into interconnected triangles. The local transitivity of the two most important nodes crp (1.24%) and Fis (3.26%), we observe values that are even lower than the global average, despite their high degrees. In a random network configuration, high degree nodes tend to accumulate more closed triangles simply by random chance due to their high density of connections. In our network, however, this pattern does not occur because of the hierarchical, scale free biological network. We are analyzing a directed graph, so we can evaluate its reciprocity. The network's reciprocity is extremely low at approximately 2%, meaning that there is a profound absence of mutual, two way feedback loops where two transcription factors directly co-regulate each other.*
+
+---
+
+## 6.2 Degree vs clustering
+
+```{r degree vs clustering}
+plot(degree(g), local_cc,xlab = "Degree", ylab = "Local clustering coefficient",
+     pch  = 19,cex = 0.6, col = adjustcolor("steelblue", 0.6),
+     main = "Degree vs local clustering")
+abline(lm(local_cc ~ degree(g)), col = "red", lty = 2)
+```
+  
+> *The scatter plot of degree vs local clustering coeff demonstrates a clear negative correlation. We also observe 195 nodes have a missing local transitivity, this occurs because these nodes are terminal target genes that possess a single connection to their regulating transcription factor. In terms of network roles, the high degree hubs at the bottom right of the plot act as global broadcasters, regulating a massive suite of independent genes. Meanwhile, the transcription factors that control fewer targets populate the top left quadrant. These lower degree regulators tend to cluster much more because they are more specialized and integrated into feed forward loops, which are designed to tightly coordinate specific sub pathways.*
+
+---
+
+## 6.3 Cliques
+
+```{r cliques}
+# clique functions operate on the underlying undirected structure
+g_undir <- as.undirected(g, mode = "collapse")
+
+length(cliques(g_undir))#Number of maximal cliques
+clique_num(g_undir)#Size of largest clique
+
+lc <- largest_cliques(g_undir)
+print(lapply(lc, function(x) V(g_undir)$name[x])) #Members of the largest cliques
+
+clique.length <- sapply(cliques(g), length)
+table(clique.length)
+table(sapply(max_cliques(g), length))
+
+lc <- largest_cliques(g_undir)
+all_clique_nodes <- unique(unlist(lapply(lc, function(x) V(g_undir)$name[x])))
+cliques_g <- subgraph(g, all_clique_nodes)
+
+plot(cliques_g,vertex.size=5,       
+     vertex.label.dist = 1,
+     vertex.label.degree = -pi/2,    
+     edge.arrow.size = 0.3,  
+     edge.arrow.length=0.5,)
+
+```
+
+> *The graph was collapsed into an undirected form (g_undir) to perform identification of cliques. The size of the biggest clique is 4 and is reached by 5 cliques and the cliques composed by 3 nodes are just 69. The larger cliques are each composed of exactly 3 transcription factors and 1 target gene. This organization is due to a mechanism typical of complex biological pathways. The low amount of cliques and their low size, from a network topology perspective, is a reflection of high sparsity and scale free hierarchy of the system.*
+
+---
+
+# 7 Network organisation
+
+## 7.1 Distances
+
+```{r distances}
+#distances(g) -> distances
+mean_distance(g, directed = TRUE) #mean distance
+diameter(g, directed = TRUE) #diameter
+```
+
+> **Is the network efficient in terms of short paths?**  
+> *The network is very efficient. The mean shortest path of 1.896 is very short and log(285) = 5.6, so the network is shorter than a typical random graph of the same size, this is characteristic of scale free networks: the presence of a few highly connected hubs like crp acts as shortcut that collapse the distance between distant parts of the network. The diameter of 5 means the most distant pair of nodes has a distance of 5, this means a signal entering the network through a top TF can reach any target gene in at most 5 steps, meaning the network is very efficient at propagating the regulation. This commonly occurs for biological systems.*
+
+---
+
+## 7.2 Components
+
+```{r components}
+comp <- components(g, mode = "weak")
+comp$no #number of weakly connected components
+max(comp$csize) #size of the largest component
+print(sort(comp$csize)) #component size distribution
+```
+
+> **Is the network connected and is there a giant component?**  
+> *The network is not fully connected. There is a giant component of 257 nodes and two smaller isolated subgraphs of 16 and 12 nodes. The two smaller components likely correspond to different regulatory pathways which have no crosslinks to the main component. The giant component contains major global regulators and the bulk of the target genes.*
+
+---
+
+# 8 Communities
+
+## 8.1 Edge betweenness communities
+
+```{r community eb}
+gc_eb <- cluster_edge_betweenness(g)
+length(gc_eb) #number of communities (edge betweenness)
+print(sizes(gc_eb)) #community sizes 
+modularity(gc_eb) #modularity
+```
+
+```{r community eb2}
+plot(gc_eb, g, layout = layout_nicely(g),
+     vertex.size = 3, vertex.label = NA,edge.arrow.size= 0.08,
+     edge.arrow.width = 0.8, main = "Edge betweenness")
+```
+
+```{r dendro eb}
+dendPlot(gc_eb, mode = "hclust", labels = FALSE)
+```
+
+> *The edge betweeness clustering method returns 43 different clusters, but most of them are composed of just a single unit. This result is obtained because the algorithm uses a top-down approach: it starts with the entire network as a single cluster and splits it apart by cutting edges with the highest edge betweenness.The algorithm starts from the edges of the main hub, crp, the nodes that only have a connection to crp are cut, leaving them as single unit clusters.*
+
+---
+
+## 8.2 Walktrap Communities
+
+```{r community wt}
+gc_wt <- cluster_walktrap(g) #walktrap 
+length(gc_wt) #10 different communities 
+print(sizes(gc_wt)) #communities of different sizes
+modularity(gc_wt) #modularity 
+```
+
+```{r community wtplot}
+plot(gc_wt, g,layout = layout_nicely(g),
+     vertex.size = 3,vertex.label = NA,edge.arrow.size = 0.08,
+     edge.arrow.width = 0.8,main = "Walktrap communities")
+```
+
+> *The network plot shows 10 separated coloured communities, each with a clear internal structure: one or two central nodes (hub TF genes) surrounded by satellite target genes. This is a well partitioned result (contrary to edge betweenness result).*
+> *The red community contains multiple interconnected TF gene hubs and is likely a global metabolic regulator core, this seems to be the main regulatory crosstalk in the network. The yellow community host the single largest hub (crp) surrounded by its regulon target genes. Its partial spatial overlap with the red community reflects the fact that there are a few genes co-regulated by both communities. The  blue and purple communities are compact and peripheral, and have no visible inter community edges.*
+
+```{r dendo wt}
+dendPlot(gc_wt, mode = "hclust", labels = FALSE)
+```
+
+>*This densogram is more balanced: the boxes have comparable width, each enclosing a real community rather than groups of singletons. A lot of different communities merge last (highest in the tree) meaning that they are all very structurally distinct communities. Within each box, the gradual staircase branching is the signature of a hub and spoke regulon being assembled one target at a time. Overall the dendrogram of the walktrap cluster supports a  hierarchical structure.*
+
+> **Comparison between methods:**  
+> *The methods identify a very differnet number of communities. The walktrap method returns a higher modularity score (0.76) compared to the edge betweenness method (0.60). This difference shows that Walktrap provides a more stable and robust community structure for our network.*
+
+> **Stability and plausibility of communities:**  
+> *The different clusters found by Walktrap are biologically plausible, as they group together genes that could belong to the same metabolic pathway. Meanwhile for clusters of edge betweenness, even though there are many clusters composed of just one node, that can be explained by a lack of data, because the main hub, crp, is a master regulator involved in almost every pathway. Biologically, some regulatory proteins like crp are needed everywhere to coordinate the cell's energy.*
+
